@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { fetchScheduleRows } from './schedule-pagination.js'
+import { browserSupabaseKey } from './supabase-keys.js'
 
 export type Role = 'admin' | 'employee' | 'free'
 export type ScheduleType = 'team' | 'event' | 'project'
@@ -47,10 +48,10 @@ function cleanSupabaseUrl(value: string | undefined) {
 }
 
 const supabaseUrl = cleanSupabaseUrl(import.meta.env.VITE_SUPABASE_URL as string | undefined)
-const supabaseAnonKey = cleanEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)
+const supabasePublicKey = browserSupabaseKey(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, import.meta.env.VITE_SUPABASE_ANON_KEY)
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey)
-export const supabase = isSupabaseConfigured ? createClient(supabaseUrl, supabaseAnonKey) : null
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabasePublicKey)
+export const supabase = isSupabaseConfigured ? createClient(supabaseUrl, supabasePublicKey) : null
 
 const emptySlack: SlackSetting = { enabled: false, webhookUrl: '', defaultChannel: '#일정', notifyOnCreate: true, notifyOnUpdate: true, notifyOnDelete: true, morningBrief: true }
 const emptySettings: AppSetting = { logoUrl: '/ilabmedia-logo.png', headerTitle: 'Scheduler' }

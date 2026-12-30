@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto'
 import { fetchScheduleRows } from '../../src/lib/schedule-pagination.js'
+import { serverSupabaseKey } from '../../src/lib/supabase-keys.js'
 
 export type Role = 'admin' | 'employee' | 'free'
 export type ScheduleType = 'team' | 'event' | 'project'
@@ -73,9 +74,9 @@ function timeLabel(schedule: Schedule) { return schedule.allDay ? '종일' : `${
 
 export function getSupabaseAdmin() {
   const url = cleanUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)
-  const key = clean(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_ANON_KEY)
-  if (!url || !key) throw new Error('missing_supabase_env')
-  return createClient(url, key, { auth: { persistSession: false } })
+  if (!url) throw new Error('missing_supabase_env')
+  const key = serverSupabaseKey(process.env.SUPABASE_SECRET_KEY, process.env.SUPABASE_SERVICE_ROLE_KEY, process.env.SUPABASE_SERVICE_KEY)
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
 }
 
 function rowToTeam(row: Record<string, unknown>): Team {
