@@ -17,6 +17,8 @@ input,select,textarea { width: 100%; min-height: 44px; border: 1px solid #ded6eb
 textarea { min-height: 78px; resize: vertical; }
 .checkLine { display: flex; align-items: center; gap: 9px; }
 .checkLine input,.toggleRow input { width: 18px; min-height: 18px; accent-color: #5D2E8D; }
+.scheduleOptions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; min-height: 44px; border: 1px solid #eadff5; border-radius: 14px; padding: 10px 12px; background: #fbf8ff; }
+.scheduleOptions .checkLine { min-height: 24px; white-space: nowrap; }
 .primaryBtn,.solid { min-height: 46px; border: 0; border-radius: 16px; padding: 0 18px; background: #5D2E8D; color: white; font-weight: 900; box-shadow: 0 14px 30px rgba(93,46,141,.22); }
 .fullBtn { width: 100%; margin-top: 14px; }
 .ghost { border: 1px solid #e0d4ee; border-radius: 999px; background: #fff; color: #3d2659; padding: 8px 13px; font-weight: 800; }

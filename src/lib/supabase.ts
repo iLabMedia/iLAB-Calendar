@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { fetchScheduleRows } from './schedule-pagination.js'
 
 export type Role = 'admin' | 'employee' | 'free'
 export type ScheduleType = 'team' | 'event' | 'project'
@@ -14,6 +15,7 @@ export type Schedule = {
   startTime: string
   endTime: string
   allDay: boolean
+  excludeWeekends?: boolean
   teamId: string
   memberIds: string[]
   ownerId: string
@@ -53,10 +55,11 @@ export const supabase = isSupabaseConfigured ? createClient(supabaseUrl, supabas
 const emptySlack: SlackSetting = { enabled: false, webhookUrl: '', defaultChannel: '#일정', notifyOnCreate: true, notifyOnUpdate: true, notifyOnDelete: true, morningBrief: true }
 const emptySettings: AppSetting = { logoUrl: '/ilabmedia-logo.png', headerTitle: 'Scheduler' }
 const PROJECT_DONE_MARK = '[[PROJECT_DONE]]'
-function stripProjectDoneMark(text = '') { return text.replace(PROJECT_DONE_MARK, '').trim() }
-function withProjectDoneMark(text = '', completed = false) {
-  const clean = stripProjectDoneMark(text)
-  return completed ? `${PROJECT_DONE_MARK}${clean ? `\n${clean}` : ''}` : clean
+const EXCLUDE_WEEKENDS_MARK = '[[EXCLUDE_WEEKENDS]]'
+function stripScheduleMarks(text = '') { return text.replace(PROJECT_DONE_MARK, '').replace(EXCLUDE_WEEKENDS_MARK, '').trim() }
+function withScheduleMarks(text = '', completed = false, excludeWeekends = false) {
+  const clean = stripScheduleMarks(text)
+  return [completed ? PROJECT_DONE_MARK : '', excludeWeekends ? EXCLUDE_WEEKENDS_MARK : '', clean].filter(Boolean).join('\n')
 }
 function normalizeCompanyDocCategory(category: unknown): CompanyDocCategory { return category === '경비' || category === '복지' || category === '기타' ? category : '회사정책' }
 
@@ -93,7 +96,7 @@ function rowToSchedule(row: Record<string, unknown>): Schedule {
     ownerId: String(row.owner_id || ''),
     projectName: '',
     location: '',
-    description: stripProjectDoneMark(String(row.content || '')),
+    description: stripScheduleMarks(String(row.content || '')),
     color: String(row.color || '#5D2E8D'),
     repeat: (row.repeat_type === 'daily' || row.repeat_type === 'weekly' || row.repeat_type === 'monthly' ? row.repeat_type : 'none') as RepeatType,
     repeatUntil: String(row.repeat_until || row.end_date || row.start_date || ''),
@@ -101,6 +104,7 @@ function rowToSchedule(row: Record<string, unknown>): Schedule {
     createdBy: String(row.created_by || row.owner_id || ''),
     updatedAt: String(row.updated_at || new Date().toISOString()),
     completed: String(row.content || '').includes(PROJECT_DONE_MARK),
+    excludeWeekends: String(row.content || '').includes(EXCLUDE_WEEKENDS_MARK),
   }
 }
 
@@ -134,7 +138,7 @@ function scheduleToRow(schedule: Schedule) {
     id: schedule.id,
     type: schedule.type,
     title: schedule.title,
-    content: withProjectDoneMark(schedule.description || '', schedule.type === 'project' && Boolean(schedule.completed)) || null,
+    content: withScheduleMarks(schedule.description || '', schedule.type === 'project' && Boolean(schedule.completed), Boolean(schedule.excludeWeekends)) || null,
     team_id: schedule.teamId || null,
     owner_id: schedule.ownerId || null,
     created_by: schedule.createdBy || schedule.ownerId || null,
@@ -151,20 +155,19 @@ function scheduleToRow(schedule: Schedule) {
 
 export async function fetchAppDataFromSupabase(): Promise<AppData> {
   if (!supabase) throw new Error('Supabase 환경변수가 설정되지 않았습니다.')
-  const [teamsResult, staffResult, schedulesResult, companyDocsResult] = await Promise.all([
+  const [teamsResult, staffResult, scheduleRows, companyDocsResult] = await Promise.all([
     supabase.from('teams').select('*').order('created_at', { ascending: true }),
     supabase.from('staff').select('*').eq('is_active', true).order('created_at', { ascending: true }),
-    supabase.from('schedules').select('*').order('start_date', { ascending: true }),
+    fetchScheduleRows(supabase),
     supabase.from('company_docs').select('*').order('updated_at', { ascending: false }),
   ])
   if (teamsResult.error) throw teamsResult.error
   if (staffResult.error) throw staffResult.error
-  if (schedulesResult.error) throw schedulesResult.error
   if (companyDocsResult.error && companyDocsResult.error.code !== '42P01') throw companyDocsResult.error
   return {
     teams: (teamsResult.data || []).map(rowToTeam),
     staff: (staffResult.data || []).map(rowToStaff),
-    schedules: (schedulesResult.data || []).map(rowToSchedule),
+    schedules: scheduleRows.map(rowToSchedule),
     companyDocs: companyDocsResult.error ? [] : (companyDocsResult.data || []).map(rowToCompanyDoc),
     slack: emptySlack,
     settings: emptySettings,

@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto'
+import { fetchScheduleRows } from '../../src/lib/schedule-pagination.js'
 
 export type Role = 'admin' | 'employee' | 'free'
 export type ScheduleType = 'team' | 'event' | 'project'
@@ -14,6 +15,7 @@ export type Schedule = {
   startTime: string
   endTime: string
   allDay: boolean
+  excludeWeekends?: boolean
   teamId: string
   memberIds: string[]
   ownerId: string
@@ -30,6 +32,7 @@ export type AppData = { teams: Team[]; staff: Staff[]; schedules: Schedule[] }
 export type SlackAction = 'create' | 'update' | 'delete' | 'complete'
 
 const PROJECT_DONE_MARK = '[[PROJECT_DONE]]'
+const EXCLUDE_WEEKENDS_MARK = '[[EXCLUDE_WEEKENDS]]'
 const BRAND = '#5D2E8D'
 const ISSUE_TITLES = ['연차', '휴가', '오전반차', '오후반차', '반차', '출장', '외근']
 const OFFICE_TITLES = ['사무실', '내근']
@@ -54,8 +57,11 @@ function addMonths(iso: string, months: number) {
   date.setUTCMonth(date.getUTCMonth() + months)
   return date.toISOString().slice(0, 10)
 }
-function stripDone(text = '') { return text.replace(PROJECT_DONE_MARK, '').trim() }
-function withDone(text = '', completed = false) { const stripped = stripDone(text); return completed ? `${PROJECT_DONE_MARK}${stripped ? `\n${stripped}` : ''}` : stripped }
+function stripScheduleMarks(text = '') { return text.replace(PROJECT_DONE_MARK, '').replace(EXCLUDE_WEEKENDS_MARK, '').trim() }
+function withScheduleMarks(text = '', completed = false, excludeWeekends = false) {
+  const clean = stripScheduleMarks(text)
+  return [completed ? PROJECT_DONE_MARK : '', excludeWeekends ? EXCLUDE_WEEKENDS_MARK : '', clean].filter(Boolean).join('\n')
+}
 function normalizeType(type: unknown): ScheduleType { return type === 'project' ? 'project' : 'event' }
 function normalizeRepeat(type: unknown): RepeatType { return type === 'daily' || type === 'weekly' || type === 'monthly' ? type : 'none' }
 function titlePriority(title: string) {
@@ -91,7 +97,7 @@ function rowToSchedule(row: Record<string, unknown>): Schedule {
     teamId: String(row.team_id || ''),
     memberIds: row.owner_id ? [String(row.owner_id)] : [],
     ownerId: String(row.owner_id || ''),
-    description: stripDone(content),
+    description: stripScheduleMarks(content),
     color: String(row.color || BRAND),
     repeat: normalizeRepeat(row.repeat_type),
     repeatUntil: String(row.repeat_until || row.end_date || row.start_date || ''),
@@ -99,6 +105,7 @@ function rowToSchedule(row: Record<string, unknown>): Schedule {
     createdBy: String(row.created_by || row.owner_id || ''),
     updatedAt: String(row.updated_at || new Date().toISOString()),
     completed: content.includes(PROJECT_DONE_MARK),
+    excludeWeekends: content.includes(EXCLUDE_WEEKENDS_MARK),
   }
 }
 function scheduleToRow(schedule: Schedule) {
@@ -107,7 +114,7 @@ function scheduleToRow(schedule: Schedule) {
     id: schedule.id,
     type: schedule.type,
     title: schedule.title,
-    content: withDone(schedule.description, schedule.type === 'project' && Boolean(schedule.completed)) || null,
+    content: withScheduleMarks(schedule.description, schedule.type === 'project' && Boolean(schedule.completed), Boolean(schedule.excludeWeekends)) || null,
     team_id: schedule.teamId || null,
     owner_id: schedule.ownerId || null,
     created_by: schedule.createdBy || schedule.ownerId || null,
@@ -124,15 +131,14 @@ function scheduleToRow(schedule: Schedule) {
 
 export async function fetchAppData(): Promise<AppData> {
   const supabase = getSupabaseAdmin()
-  const [teamsResult, staffResult, schedulesResult] = await Promise.all([
+  const [teamsResult, staffResult, scheduleRows] = await Promise.all([
     supabase.from('teams').select('*').order('created_at', { ascending: true }),
     supabase.from('staff').select('*').eq('is_active', true).order('created_at', { ascending: true }),
-    supabase.from('schedules').select('*').order('start_date', { ascending: true }),
+    fetchScheduleRows(supabase),
   ])
   if (teamsResult.error) throw teamsResult.error
   if (staffResult.error) throw staffResult.error
-  if (schedulesResult.error) throw schedulesResult.error
-  return { teams: (teamsResult.data || []).map(rowToTeam), staff: (staffResult.data || []).map(rowToStaff), schedules: (schedulesResult.data || []).map(rowToSchedule) }
+  return { teams: (teamsResult.data || []).map(rowToTeam), staff: (staffResult.data || []).map(rowToStaff), schedules: scheduleRows.map(rowToSchedule) }
 }
 
 export async function upsertSchedule(schedule: Schedule) {
@@ -152,18 +158,20 @@ export function findSchedule(data: AppData, idOrShort: string) { return data.sch
 export function occurrences(schedule: Schedule, start: string, end: string): Schedule[] {
   const result: Schedule[] = []
   const final = schedule.repeatUntil || schedule.date
+  const spansMultipleDays = final > schedule.date || schedule.repeat !== 'none'
+  const includeDate = (date: string) => !schedule.excludeWeekends || !spansMultipleDays || ![0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay())
   if (schedule.type === 'project') {
     if (final >= start && schedule.date <= end) result.push(schedule)
     return result
   }
   if (schedule.repeat === 'none') {
     for (let date = schedule.date; date <= final && date <= end; date = addDays(date, 1)) {
-      if (date >= start) result.push({ ...schedule, date })
+      if (date >= start && includeDate(date)) result.push({ ...schedule, date })
     }
     return result
   }
   for (let date = schedule.date; date <= final && date <= end;) {
-    if (date >= start) result.push({ ...schedule, date })
+    if (date >= start && includeDate(date)) result.push({ ...schedule, date })
     date = schedule.repeat === 'daily' ? addDays(date, 1) : schedule.repeat === 'weekly' ? addDays(date, 7) : addMonths(date, 1)
   }
   return result
@@ -280,7 +288,7 @@ export async function postSlack(text: string, responseUrl?: string) {
 }
 
 export function makeSchedule(partial: Partial<Schedule>): Schedule {
-  return { id: randomUUID(), title: '일정', type: 'event', date: kstToday(), startTime: '09:00', endTime: '10:00', allDay: true, teamId: '', memberIds: [], ownerId: '', description: '', color: BRAND, repeat: 'none', repeatUntil: '', notifySlack: false, createdBy: '', updatedAt: new Date().toISOString(), ...partial }
+  return { id: randomUUID(), title: '일정', type: 'event', date: kstToday(), startTime: '09:00', endTime: '10:00', allDay: true, excludeWeekends: false, teamId: '', memberIds: [], ownerId: '', description: '', color: BRAND, repeat: 'none', repeatUntil: '', notifySlack: false, createdBy: '', updatedAt: new Date().toISOString(), ...partial }
 }
 
 export function parseSlackBody(body: unknown) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildDailyBrief, makeSchedule, type AppData } from '../api/_lib/scheduler.js'
+import { buildDailyBrief, makeSchedule, occurrences, type AppData } from '../api/_lib/scheduler.js'
 
 const data: AppData = {
   teams: [{ id: 'team-media', name: '미디어팀', slackChannel: '', color: '#5D2E8D' }],
@@ -44,4 +44,20 @@ test('월간 반복 일정은 다음 달 브리핑에도 포함된다', () => {
   }
   const brief = buildDailyBrief(monthlyData, '2026-10-10')
   assert.match(brief, /박찬우 - 월간 정기회의/)
+})
+
+test('주말 제외 다일 일정은 토요일과 일요일에 생성되지 않는다', () => {
+  const schedule = makeSchedule({
+    id: 'weekday-only-event',
+    title: '평일 장기 일정',
+    date: '2026-09-18',
+    repeatUntil: '2026-09-21',
+    repeat: 'none',
+    excludeWeekends: true,
+  })
+
+  assert.deepEqual(
+    occurrences(schedule, '2026-09-18', '2026-09-21').map((item) => item.date),
+    ['2026-09-18', '2026-09-21'],
+  )
 })
